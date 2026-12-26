@@ -1072,3 +1072,34 @@ func TestListNACPathReleases_ReturnsSeedData(t *testing.T) {
 		t.Errorf("expected 1 path for release 1.9.0, got %d", found["1.9.0"])
 	}
 }
+
+func TestManagerRoutesProductsInSharedDatabase(t *testing.T) {
+	db := newTestDB(t)
+	seedNACTestData(t, db)
+	manager := idb.NewManager()
+	if err := manager.AddDB("combined.db", db); err != nil {
+		t.Fatal(err)
+	}
+	if count := manager.ModuleCount(); count != 1 {
+		t.Fatalf("got %d modules for one database", count)
+	}
+
+	for slug, want := range map[string]string{"aci": "aci", "dcnm": "ndfc", "intersight": "intersight", "nac-aci": "nac-aci"} {
+		product, err := manager.GetProduct(slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if product.ID != want {
+			t.Errorf("GetProduct(%q) = %q, want %q", slug, product.ID, want)
+		}
+	}
+
+	endpoints, _, err := manager.SearchEndpoints("fabric", "dcnm", "", 10)
+	if err != nil || len(endpoints) == 0 || endpoints[0].ProductID != "ndfc" {
+		t.Errorf("expected NDFC endpoints through dcnm alias, got %v, %v", endpoints, err)
+	}
+	paths, _, err := manager.SearchNACPaths("vlan", "nac-aci", "", 10)
+	if err != nil || len(paths) == 0 || paths[0].ProductID != "nac-aci" {
+		t.Errorf("expected NaC paths, got %v, %v", paths, err)
+	}
+}

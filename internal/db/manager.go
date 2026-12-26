@@ -90,18 +90,16 @@ func (m *Manager) AddDB(path string, db *sql.DB) error {
 		productIDs = []string{base}
 	}
 
-	primaryID := productIDs[0]
-
 	// 2. Read aliases
 	aliasRows, err := db.Query(`SELECT alias, product_id FROM product_aliases`)
-	var aliases []string
+	aliases := make(map[string][]string)
 	if err == nil {
 		defer aliasRows.Close()
 		for aliasRows.Next() {
 			var alias, prodID string
 			if err := aliasRows.Scan(&alias, &prodID); err == nil {
 				m.aliases[alias] = prodID
-				aliases = append(aliases, alias)
+				aliases[prodID] = append(aliases[prodID], alias)
 			}
 		}
 	}
@@ -119,15 +117,14 @@ func (m *Manager) AddDB(path string, db *sql.DB) error {
 		}
 	}
 
-	mod := &ModuleDB{
-		Path:      path,
-		DB:        db,
-		ProductID: primaryID,
-		Aliases:   aliases,
-	}
-
+	// Share the connection, but keep each product's query filter and aliases.
 	for _, pid := range productIDs {
-		m.modules[pid] = mod
+		m.modules[pid] = &ModuleDB{
+			Path:      path,
+			DB:        db,
+			ProductID: pid,
+			Aliases:   aliases[pid],
+		}
 	}
 
 	return nil
