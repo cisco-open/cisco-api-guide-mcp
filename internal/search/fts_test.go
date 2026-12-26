@@ -90,3 +90,11 @@ func TestBuildFTSQuery_WhitespaceOnly(t *testing.T) {
 		t.Errorf("expected empty string for whitespace-only input, got %q", got)
 	}
 }
+
+func TestBuildFTSQuery_PathSynonym(t *testing.T) {
+	got := BuildFTSQuery("list vrf", map[string]string{"vrf": "context vrf-context"})
+	want := `list (vrf OR context OR "vrf-context")`
+	if got != want {
+		t.Errorf("expected %q, got %q", want, got)
+	}
+}
