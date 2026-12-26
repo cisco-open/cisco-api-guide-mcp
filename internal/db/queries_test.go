@@ -32,6 +32,7 @@ import (
 	"testing"
 
 	idb "github.com/cisco-open/cisco-api-guide-mcp/internal/db"
+	"github.com/cisco-open/cisco-api-guide-mcp/internal/search"
 	_ "github.com/ncruces/go-sqlite3/driver"
 )
 
@@ -271,6 +272,33 @@ func seedNACTestData(t *testing.T, db *sql.DB) {
 			t.Fatalf("seed nac_path %s: %v", p.path, err)
 		}
 	}
+}
+
+func TestSearchByPath(t *testing.T) {
+	db := newTestDB(t)
+	seedNACTestData(t, db)
+
+	t.Run("API endpoint", func(t *testing.T) {
+		const path = "/api/class/fvTenant.json"
+		results, _, err := idb.SearchEndpoints(db, search.BuildFTSQuery(path, nil), "aci", "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].Path != path {
+			t.Errorf("expected %s, got %v", path, results)
+		}
+	})
+
+	t.Run("NaC path", func(t *testing.T) {
+		const path = "apic.access_policies.vlan_pools"
+		results, _, err := idb.SearchNACPaths(db, search.BuildFTSQuery(path, nil), "nac-aci", "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].Path != path {
+			t.Errorf("expected %s, got %v", path, results)
+		}
+	})
 }
 
 // ---- ResolveProduct --------------------------------------------------------

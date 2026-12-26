@@ -27,24 +27,23 @@ func BuildFTSQuery(input string, synonyms map[string]string) string {
 
 	for _, tok := range tokens {
 		if exp, ok := synonyms[tok]; ok {
-			// Original token OR each expansion term
-			expTerms := strings.Fields(exp)
-			alternatives := []string{tok}
-			alternatives = append(alternatives, expTerms...)
-			// Quote multi-word terms; single words bare
-			var quoted []string
-			for _, a := range alternatives {
-				if strings.Contains(a, " ") {
-					quoted = append(quoted, `"`+a+`"`)
-				} else {
-					quoted = append(quoted, a)
-				}
+			alternatives := []string{quotePathTerm(tok)}
+			for _, term := range strings.Fields(exp) {
+				alternatives = append(alternatives, quotePathTerm(term))
 			}
-			parts = append(parts, "("+strings.Join(quoted, " OR ")+")")
+			parts = append(parts, "("+strings.Join(alternatives, " OR ")+")")
 		} else {
-			parts = append(parts, tok)
+			parts = append(parts, quotePathTerm(tok))
 		}
 	}
 
 	return strings.Join(parts, " ")
+}
+
+// Keep the components of an API or NaC path together as one FTS5 phrase.
+func quotePathTerm(term string) string {
+	if !strings.ContainsAny(term, "/.-") {
+		return term
+	}
+	return `"` + strings.ReplaceAll(term, `"`, `""`) + `"`
 }
