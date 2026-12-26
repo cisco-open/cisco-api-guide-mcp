@@ -658,6 +658,54 @@ func TestGetEndpoint_ReleasePrefix_PicksCorrectVersion(t *testing.T) {
 	}
 }
 
+// A module's second match should not displace another module's first match.
+func TestManagerSearchAcrossModules(t *testing.T) {
+	manager := idb.NewManager()
+	for _, product := range []string{"ndfc", "aci"} {
+		db, err := idb.OpenRW(t.TempDir() + "/" + product + ".db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		if _, err := db.Exec(schemaSQL); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("INSERT INTO products(id,name) VALUES(?,?)", product, product); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"tenant", "tenant with extra words"} {
+			if _, err := db.Exec("INSERT INTO endpoints(product_id,method,path) VALUES(?,'GET',?)", product, path); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec("INSERT INTO nac_paths(product_id,path) VALUES(?,?)", product, path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := manager.AddDB(product, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	endpoints, total, err := manager.SearchEndpoints("tenant", "", "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 4 || len(endpoints) != 2 ||
+		endpoints[0].ProductID != "aci" || endpoints[1].ProductID != "ndfc" ||
+		endpoints[0].Path != "tenant" || endpoints[1].Path != "tenant" {
+		t.Errorf("expected the best endpoint from each module, got %v (total %d)", endpoints, total)
+	}
+	paths, total, err := manager.SearchNACPaths("tenant", "", "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 4 || len(paths) != 2 ||
+		paths[0].ProductID != "aci" || paths[1].ProductID != "ndfc" ||
+		paths[0].Path != "tenant" || paths[1].Path != "tenant" {
+		t.Errorf("expected the best path from each module, got %v (total %d)", paths, total)
+	}
+}
+
 // ---- SearchEndpoints -------------------------------------------------------
 
 // TestSearchEndpoints_ACI_fvTenant checks that searching for the ACI Tenant

@@ -19,7 +19,9 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -239,6 +241,14 @@ func (m *Manager) GetProduct(id string) (*Product, error) {
 
 // SearchEndpoints searches across all loaded modules or a specific product.
 func (m *Manager) SearchEndpoints(ftsQuery, productID, releasePrefix string, limit int) ([]SearchResult, int, error) {
+	return searchModules(m, SearchEndpoints, ftsQuery, productID, releasePrefix, limit)
+}
+
+func searchModules[T any](
+	m *Manager,
+	search func(*sql.DB, string, string, string, int) ([]T, int, error),
+	ftsQuery, productID, releasePrefix string, limit int,
+) ([]T, int, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -246,49 +256,53 @@ func (m *Manager) SearchEndpoints(ftsQuery, productID, releasePrefix string, lim
 		limit = 10
 	}
 
-	var targetModules []*ModuleDB
-	seenDBs := make(map[*sql.DB]bool)
-
 	if productID != "" {
 		canonID := productID
 		if a, ok := m.aliases[productID]; ok {
 			canonID = a
 		}
-		if mod, ok := m.modules[canonID]; ok {
-			targetModules = append(targetModules, mod)
-		} else {
+		mod, ok := m.modules[canonID]
+		if !ok {
 			return nil, 0, fmt.Errorf("product %q not loaded", productID)
 		}
-	} else {
-		for _, mod := range m.modules {
-			if !seenDBs[mod.DB] {
-				seenDBs[mod.DB] = true
-				targetModules = append(targetModules, mod)
-			}
-		}
+		return search(mod.DB, ftsQuery, mod.ProductID, releasePrefix, limit)
 	}
 
-	var allResults []SearchResult
+	seenDBs := make(map[*sql.DB]bool)
+	var batches [][]T
 	totalMatches := 0
-
-	for _, mod := range targetModules {
-		filterPID := ""
-		if productID != "" {
-			filterPID = mod.ProductID
+	for _, id := range slices.Sorted(maps.Keys(m.modules)) {
+		db := m.modules[id].DB
+		if seenDBs[db] {
+			continue
 		}
-		res, count, err := SearchEndpoints(mod.DB, ftsQuery, filterPID, releasePrefix, limit)
+		seenDBs[db] = true
+		res, count, err := search(db, ftsQuery, "", releasePrefix, limit)
 		if err != nil {
 			return nil, 0, err
 		}
-		allResults = append(allResults, res...)
+		batches = append(batches, res)
 		totalMatches += count
 	}
 
-	if len(allResults) > limit {
-		allResults = allResults[:limit]
+	// BM25 scores are local to each index. Take the first match from each
+	// database before the second, breaking ties by canonical product ID.
+	var results []T
+	for rank := 0; ; rank++ {
+		before := len(results)
+		for _, batch := range batches {
+			if rank < len(batch) {
+				results = append(results, batch[rank])
+				if len(results) == limit {
+					return results, totalMatches, nil
+				}
+			}
+		}
+		if len(results) == before {
+			break
+		}
 	}
-
-	return allResults, totalMatches, nil
+	return results, totalMatches, nil
 }
 
 // GetEndpoint retrieves full endpoint detail from the relevant module.
@@ -311,56 +325,7 @@ func (m *Manager) GetEndpoint(productID, releasePrefix, method, path string) (*E
 // SearchNACPaths searches NAC config paths across all loaded modules or a
 // specific product.
 func (m *Manager) SearchNACPaths(ftsQuery, productID, releasePrefix string, limit int) ([]NACSearchResult, int, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if limit <= 0 || limit > 50 {
-		limit = 10
-	}
-
-	var targetModules []*ModuleDB
-	seenDBs := make(map[*sql.DB]bool)
-
-	if productID != "" {
-		canonID := productID
-		if a, ok := m.aliases[productID]; ok {
-			canonID = a
-		}
-		if mod, ok := m.modules[canonID]; ok {
-			targetModules = append(targetModules, mod)
-		} else {
-			return nil, 0, fmt.Errorf("product %q not loaded", productID)
-		}
-	} else {
-		for _, mod := range m.modules {
-			if !seenDBs[mod.DB] {
-				seenDBs[mod.DB] = true
-				targetModules = append(targetModules, mod)
-			}
-		}
-	}
-
-	var allResults []NACSearchResult
-	totalMatches := 0
-
-	for _, mod := range targetModules {
-		filterPID := ""
-		if productID != "" {
-			filterPID = mod.ProductID
-		}
-		res, count, err := SearchNACPaths(mod.DB, ftsQuery, filterPID, releasePrefix, limit)
-		if err != nil {
-			return nil, 0, err
-		}
-		allResults = append(allResults, res...)
-		totalMatches += count
-	}
-
-	if len(allResults) > limit {
-		allResults = allResults[:limit]
-	}
-
-	return allResults, totalMatches, nil
+	return searchModules(m, SearchNACPaths, ftsQuery, productID, releasePrefix, limit)
 }
 
 // GetNACPath retrieves full NAC path detail from the relevant module.
