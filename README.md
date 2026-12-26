@@ -115,7 +115,8 @@ Environment variables are also supported:
 ### `search_endpoints`
 
 Search Cisco API endpoints by natural language or keywords. Returns a ranked
-list of matching endpoints.
+list of matching endpoints. When several databases match, search returns each
+database’s first match before its second, using product ID to break ties.
 
 | Parameter | Type    | Required | Description                                                                               |
 | --------- | ------- | -------- | ----------------------------------------------------------------------------------------- |
